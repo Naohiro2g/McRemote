@@ -11,7 +11,7 @@ class ProtocolInfoTest {
     void advertisesProtocol2400AndAcceptsSameMajorEarlierOrEqualMinorAndAnyPatch() {
         assertEquals("24.0.0", ProtocolInfo.PROTOCOL);
         assertEquals("McRemote", ProtocolInfo.SERVER_NAME);
-        assertEquals("2400.0.0rc1", ProtocolInfo.PLUGIN_VERSION);
+        assertEquals("2400.0.0", ProtocolInfo.PLUGIN_VERSION);
         assertTrue(ProtocolInfo.isCompatible("24.0.0"));
         assertTrue(ProtocolInfo.isCompatible("24.0.9"));
     }

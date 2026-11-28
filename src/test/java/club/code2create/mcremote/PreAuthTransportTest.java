@@ -174,7 +174,7 @@ class PreAuthTransportTest {
                 assertFalse(response.has("error"));
                 var hello = response.getAsJsonObject("result");
                 assertEquals("24.0.0", hello.get("protocol").getAsString());
-                assertEquals(JsonParser.parseString("{\"name\":\"McRemote\",\"version\":\"2400.0.0rc1\"}"),
+                assertEquals(JsonParser.parseString("{\"name\":\"McRemote\",\"version\":\"2400.0.0\"}"),
                         hello.get("server"));
                 assertEquals(playerId, session.getBoundUuid());
                 assertTrue(session.isWithinBuildBlocks(256));
@@ -220,7 +220,7 @@ class PreAuthTransportTest {
                 assertFalse(response.has("error"));
                 var hello = response.getAsJsonObject("result");
                 assertEquals("24.0.0", hello.get("protocol").getAsString());
-                assertEquals(JsonParser.parseString("{\"name\":\"McRemote\",\"version\":\"2400.0.0rc1\"}"),
+                assertEquals(JsonParser.parseString("{\"name\":\"McRemote\",\"version\":\"2400.0.0\"}"),
                         hello.get("server"));
             } finally { session.close(); }
         }
