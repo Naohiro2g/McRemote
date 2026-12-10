@@ -181,6 +181,7 @@ public class McRemote extends JavaPlugin implements Listener {
             serverThread = new ServerListenerThread(this, new InetSocketAddress(port));
             new Thread(serverThread).start();
             logger.info("Server started at port " + port);
+            SocketKeepAlive.logStartupStatus(logger);
         } catch (Exception e) {
             StringWriter sw = new StringWriter();
             e.printStackTrace(new PrintWriter(sw));
@@ -571,6 +572,7 @@ public class McRemote extends JavaPlugin implements Listener {
             logger.warning("Kicking " + newSession.getSocket().getRemoteSocketAddress() +
                     " because the IP address has been banned.");
             newSession.kick(PlayerMessage.BANNED);
+            newSession.close();
             return;
         }
         // CopyOnWriteArrayList.add は原子的なので外部同期は不要。

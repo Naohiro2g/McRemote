@@ -16,6 +16,7 @@ import com.google.gson.JsonElement;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Entity;
 import net.kyori.adventure.text.Component;
@@ -121,7 +122,7 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
 
     private void init() throws IOException {
         socket.setTcpNoDelay(true);
-        socket.setKeepAlive(true);
+        SocketKeepAlive.configure(socket);
         socket.setTrafficClass(0x10);
         this.in = new BoundedLineReader(socket, plugin.preAuthPolicy(), () -> helloComplete, admission.stats());
         this.out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
@@ -365,24 +366,19 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
     /**
      * hello 応答の flat result（wire-format-design §6.2）。
      * 版フィールドは clean な protocol semver、catalogHash は b3 で実値、
-     * y_sea は world_constants に束ねる。dimension/origin はserver正準build context。
+     * {@code world_constants.y_sea} と {@code dimension_constants} は {@link WorldConstants} から構築する。
      */
     private Map<String, Object> buildHelloResult() {
         String mcVersion = Bukkit.getMinecraftVersion();
         List<String> supported = plugin.getSupportedMinecraftVersions();
-        // y_sea は座標式に使わない情報定数。world 不明時は number|null の null（§6.2 / DECISIONS 2026-07-02-02）。
-        Integer ySea = (origin != null && origin.getWorld() != null)
-                ? origin.getWorld().getSeaLevel() - 1
-                : null;
+        World helloWorld = origin != null ? origin.getWorld() : null;
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("protocol", ProtocolInfo.PROTOCOL);
         result.put("mc_version", mcVersion);
         result.put("supported_mc_versions", supported);
-        // world/profile 依存の情報定数は world_constants bucket に束ねる（top-level に散らさない・§6.2）。
-        Map<String, Object> worldConstants = new LinkedHashMap<>();
-        worldConstants.put("y_sea", ySea);
-        result.put("world_constants", worldConstants);
+        result.put("world_constants", WorldConstants.worldConstants(helloWorld));
+        result.put("dimension_constants", WorldConstants.dimensionConstants(helloWorld, Bukkit.getWorlds()));
         result.put("catalogHash", plugin.getCatalogService().getCatalogHash());
         // auth 済みなら束縛 UUID を返す（§6.2・token→player 束縛ゆえ spoofing 不可）。
         if (boundUuid != null) {
