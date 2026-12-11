@@ -19,7 +19,6 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Entity;
-import net.kyori.adventure.text.Component;
 
 public class RemoteSession implements CommandDispatchContext, BuildContextSession, B7CommandContext {
     private static final int MAX_COMMANDS_PER_TICK = 1000;
@@ -33,12 +32,16 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
     private volatile boolean helloComplete = false;
     // 処理中の要求の JSON-RPC id（応答／エラー封筒の相関キー）。null＝notification。
     private Integer activeId = null;
-    private Player attachedPlayer = null;
+    private String activeMethod = null;
     // hello の auth 検証で束縛した UUID（§6.1/§6.2）。enforcement ON では必須、OFF でも token 提示・解決時に束縛。
     private UUID boundUuid = null;
+    private volatile String boundPlayerName = null;
     private ConstructionPermissions constructionPermissions = null;
     private TokenStore.TokenType boundTokenType = null;
     private UUID boundCredentialId = null;
+    private DiagnosticLog.RateWindow diagRateWindow;
+    private DiagnosticLog.RateWindow chatRateWindow;
+    private DiagnosticLog.RateWindow tickWarnRateWindow;
     private final Socket socket;
     private BoundedLineReader in;
     private final PreAuthAdmission.Lease admission;
@@ -134,7 +137,6 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
         inThread.start();
         outThread = new Thread(new OutputThread());
         outThread.start();
-        logger.info("Started input and output threads.");
     }
 
     public Socket getSocket() {
@@ -180,12 +182,51 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
         return boundCredentialId;
     }
 
+    private DiagnosticLog.RateWindow diagWindow() {
+        if (diagRateWindow == null) diagRateWindow = new DiagnosticLog.RateWindow();
+        return diagRateWindow;
+    }
+
+    private DiagnosticLog.RateWindow chatWindow() {
+        if (chatRateWindow == null) chatRateWindow = new DiagnosticLog.RateWindow();
+        return chatRateWindow;
+    }
+
+    private DiagnosticLog.RateWindow tickWarnWindow() {
+        if (tickWarnRateWindow == null) tickWarnRateWindow = new DiagnosticLog.RateWindow();
+        return tickWarnRateWindow;
+    }
+
+    String sessionTag() {
+        String playerPart;
+        UUID uuid = this.boundUuid;
+        if (uuid != null) {
+            String name = this.boundPlayerName;
+            String safeName = (name == null || name.isBlank()) ? "unknown" : DiagnosticLog.sanitize(name, 32);
+            playerPart = safeName + "(" + uuid + ")";
+        } else {
+            playerPart = "unauthenticated";
+        }
+        return "session=" + DiagnosticLog.formatEpoch(connectionEpoch)
+                + " remote=" + DiagnosticLog.formatRemote(socket)
+                + " player=" + playerPart;
+    }
+
+    void logChatPost(String message) {
+        DiagnosticLog diag = plugin != null ? plugin.diagnosticLog() : null;
+        if (diag != null) {
+            diag.logChatPost(sessionTag(), chatWindow(), message);
+        }
+    }
+
     private CommandOutcome handleLine(String line) {
         activeId = null;
+        activeMethod = null;
         try {
             ParsedCommand parsed = commandParser.parse(line);
             // 要求 id を相関キーに据える（応答／エラー封筒で使う。null＝notification）。
             activeId = parsed.getId();
+            activeMethod = parsed.getName();
             if (!helloComplete) {
                 // ペアリングは hello の前段の独立メソッド（§6.5）。auth.* を先に捌き、
                 // 対応したら門番を通さない（helloComplete は立てない・close しない）。
@@ -205,13 +246,20 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
         } catch (IllegalArgumentException e) {
             // 非 JSON／不正 JSON-RPC 行は破棄（wire-format-design §2）。
             // hello 前なら門番として切断、確立後は1行捨てて継続（堅牢性）。
-            logger.warning("Discarded malformed line: " + e.getMessage());
+            DiagnosticLog diag = plugin != null ? plugin.diagnosticLog() : null;
             if (!helloComplete) {
+                if (diag != null) {
+                    diag.recordPreHelloReject(DiagnosticLog.PreHelloReason.MALFORMED_LINE,
+                            sessionTag(), "malformed_line", null);
+                }
                 close();
+            } else if (diag != null) {
+                diag.recordPostHelloMalformed(sessionTag(), diagWindow(), line);
             }
             return CommandOutcome.COMPLETED;
         } finally {
             activeId = null;
+            activeMethod = null;
         }
     }
 
@@ -224,17 +272,31 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
      *  - 非互換 → protocol_mismatch エラーを返して切断（§8.3 / wire §7.3）。
      *  - 互換 → flat 応答（§6.2）で版／ワールド定数を返し、以降の method を解禁。
      */
+    private void respondPreHelloError(
+            DiagnosticLog.PreHelloReason category,
+            int code,
+            String reason,
+            Map<String, Object> extraData,
+            String detail
+    ) {
+        DiagnosticLog diag = plugin != null ? plugin.diagnosticLog() : null;
+        if (diag != null) {
+            diag.recordPreHelloReject(category, sessionTag(), reason, detail);
+        }
+        enqueueErrorFrame(code, reason, extraData);
+    }
+
     private void handleHello(ParsedCommand parsed) {
         if (!"hello".equals(parsed.getName())) {
-            respondError(-32000, "expected_hello", null);
-            logger.warning("Pre-hello method rejected: " + parsed.getName());
+            respondPreHelloError(DiagnosticLog.PreHelloReason.EXPECTED_HELLO,
+                    -32000, "expected_hello", null, "method=" + parsed.getName());
             requestCloseAfterFlush();
             return;
         }
         String clientProtocol = extractHelloProtocol(parsed.getParams());
         if (clientProtocol == null) {
-            respondError(-32602, "protocol_required", null);
-            logger.warning("Malformed hello: missing protocol in params");
+            respondPreHelloError(DiagnosticLog.PreHelloReason.PROTOCOL_REQUIRED,
+                    -32602, "protocol_required", null, null);
             requestCloseAfterFlush();
             return;
         }
@@ -243,8 +305,8 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("server", ProtocolInfo.PROTOCOL);
             data.put("client_requires", clientProtocol);
-            respondError(-32000, "protocol_mismatch", data);
-            logger.warning("Protocol mismatch: server=" + ProtocolInfo.PROTOCOL + " client=" + clientProtocol);
+            respondPreHelloError(DiagnosticLog.PreHelloReason.PROTOCOL_MISMATCH,
+                    -32000, "protocol_mismatch", data, "client=" + clientProtocol);
             requestCloseAfterFlush();
             return;
         }
@@ -256,8 +318,8 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
         boolean enforce = plugin.isAuthEnforcement();
         if (token == null || token.isEmpty()) {
             if (enforce) {
-                respondError(-32000, "auth_required", null);
-                logger.warning("Hello rejected: auth_required (enforcement ON, no token)");
+                respondPreHelloError(DiagnosticLog.PreHelloReason.AUTH_REQUIRED,
+                        -32000, "auth_required", null, null);
                 requestCloseAfterFlush();
                 return;
             }
@@ -266,9 +328,9 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
             if (resolution.status() == TokenStore.ResolveStatus.STORE_UNAVAILABLE) {
                 Map<String, Object> data = new LinkedHashMap<>();
                 data.put("operation", resolution.operation().wireName());
-                respondError(-32000, "credential_store_unavailable", data);
-                logger.warning("Hello rejected: credential_store_unavailable operation="
-                        + resolution.operation().wireName());
+                respondPreHelloError(DiagnosticLog.PreHelloReason.CREDENTIAL_STORE_UNAVAILABLE,
+                        -32000, "credential_store_unavailable", data,
+                        "operation=" + resolution.operation().wireName());
                 requestCloseAfterFlush();
                 return;
             }
@@ -280,8 +342,8 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
                         case NOT_FOUND -> "token_not_found";
                         default -> "token_invalid";
                     };
-                    respondError(-32000, reason, null);
-                    logger.warning("Hello rejected: " + reason + " (enforcement ON)");
+                    respondPreHelloError(DiagnosticLog.PreHelloReason.TOKEN_REJECTED,
+                            -32000, reason, null, null);
                     requestCloseAfterFlush();
                     return;
                 }
@@ -290,14 +352,17 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
                 UUID uuid = tokenRecord.uuid();
                 // Both independent construction nodes and build range are resolved exactly once.
                 // Every handler reads this immutable session snapshot until reconnect.
+                OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(uuid);
+                String resolvedName = offlinePlayer != null ? offlinePlayer.getName() : null;
+                String safeName = (resolvedName == null || resolvedName.isBlank()) ? "unknown" : resolvedName;
                 ConstructionPermissions resolvedPermissions = plugin.getPermissionManager()
-                        .resolveConstructionPermissions(Bukkit.getOfflinePlayer(uuid));
+                        .resolveConstructionPermissions(offlinePlayer);
                 Player currentPlayer = Bukkit.getPlayer(uuid);
                 boolean currentlyOnline = currentPlayer != null && currentPlayer.isOnline();
                 if (!helloConstructionAllowed(enforce, resolvedPermissions, currentlyOnline)) {
-                    respondError(-32000, "permission_denied", null);
-                    logger.warning("Hello rejected: permission_denied uuid=" + uuid
-                            + " state=" + (currentlyOnline ? "online" : "offline"));
+                    respondPreHelloError(DiagnosticLog.PreHelloReason.PERMISSION_DENIED,
+                            -32000, "permission_denied", null,
+                            "target_player=" + safeName + "(" + uuid + ") state=" + (currentlyOnline ? "online" : "offline"));
                     requestCloseAfterFlush(); // token は温存（resolve のみ・revoke しない）
                     return;
                 }
@@ -307,13 +372,14 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
                     Map<String, Object> data = new LinkedHashMap<>();
                     data.put("limit", maxSessions);
                     data.put("current", currentSessions);
-                    respondError(-32000, "too_many_sessions", data);
-                    logger.warning("Hello rejected: too_many_sessions uuid=" + uuid
-                            + " current=" + currentSessions + " limit=" + maxSessions);
+                    respondPreHelloError(DiagnosticLog.PreHelloReason.TOO_MANY_SESSIONS,
+                            -32000, "too_many_sessions", data,
+                            "target_player=" + safeName + "(" + uuid + ") current=" + currentSessions + "/" + maxSessions);
                     requestCloseAfterFlush();
                     return;
                 }
                 boundUuid = uuid;
+                boundPlayerName = safeName;
                 constructionPermissions = resolvedPermissions;
                 boundTokenType = tokenRecord.tokenType();
                 boundCredentialId = tokenRecord.credentialId();
@@ -324,21 +390,23 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
             // build.dimension と origin は全項目の検証・解決後に一体反映する。
             origin = buildStateCommands.resolveHelloBuild(parsed.getParams());
         } catch (BuildStateCommands.InvalidBuildException e) {
-            respondError(-32602, "invalid_params", null);
-            logger.warning("Hello rejected: invalid build context");
+            respondPreHelloError(DiagnosticLog.PreHelloReason.INVALID_BUILD,
+                    -32602, "invalid_params", null, "invalid_build");
             requestCloseAfterFlush();
             return;
         } catch (BuildStateCommands.UnknownDimensionException e) {
-            respondError(-32000, "unknown_dimension", BuildStateCommands.dimensionData(e.dimension()));
-            logger.warning("Hello rejected: unknown_dimension");
+            respondPreHelloError(DiagnosticLog.PreHelloReason.UNKNOWN_DIMENSION,
+                    -32000, "unknown_dimension", BuildStateCommands.dimensionData(e.dimension()),
+                    "dimension=" + e.dimension());
             requestCloseAfterFlush();
             return;
         }
         respondResult(buildHelloResult());
         helloComplete = true;
         admission.authenticated();
-        logger.info("hello OK (client protocol " + clientProtocol + ", advertising " + ProtocolInfo.PROTOCOL
-                + (boundUuid != null ? ", player " + boundUuid : ", no auth") + ")");
+        logger.info("Session opened: " + sessionTag()
+                + " client_protocol=" + DiagnosticLog.sanitize(clientProtocol, 32)
+                + " server_protocol=" + ProtocolInfo.PROTOCOL);
     }
 
     /** hello params（object 形, §6.1）から {@code auth.token} を取り出す。無ければ null。 */
@@ -435,14 +503,15 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
             inThread.interrupt();
         }
         if (outThread != null && Thread.currentThread() != outThread) outThread.interrupt();
-        try {
-            socket.close();
-        } catch (Exception e) {
-            StringWriter sw = new StringWriter();
-            e.printStackTrace(new PrintWriter(sw));
-            logger.warning(sw.toString());
+        if (helloComplete) {
+            long suppressedDiag = diagRateWindow != null ? diagRateWindow.drainSuppressed() : 0L;
+            long suppressedChat = chatRateWindow != null ? chatRateWindow.drainSuppressed() : 0L;
+            long suppressedWarn = tickWarnRateWindow != null ? tickWarnRateWindow.drainSuppressed() : 0L;
+            String extra = (suppressedDiag > 0 || suppressedChat > 0 || suppressedWarn > 0)
+                    ? " (suppressed_logs diag=" + suppressedDiag + " chat=" + suppressedChat + " tick_warn=" + suppressedWarn + ")"
+                    : "";
+            logger.info("Session closed: " + sessionTag() + extra);
         }
-        logger.info("Closed connection from " + socket.getRemoteSocketAddress() + ".");
     }
 
     /** 既に queue 済みの成功応答を flush してから transport を閉じる。 */
@@ -457,11 +526,6 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
         if (playerId.equals(boundUuid) && constructionPermissions != null
                 && constructionPermissions.closesOnQuit()) {
             close();
-            return;
-        }
-        if (attachedPlayer != null) {
-            logger.info("Player " + attachedPlayer.getName() + " has quit.");
-            attachedPlayer = null;
         }
     }
 
@@ -469,22 +533,6 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
         if (playerId.equals(boundUuid) && constructionPermissions != null
                 && constructionPermissions.closesOnJoin()) {
             close();
-        }
-    }
-
-    public void kick(String reason) {
-        kick(reason, reason);
-    }
-
-    void kick(PlayerMessage message) {
-        kick(message.text(attachedPlayer), message.english());
-    }
-
-    private void kick(String displayText, String reason) {
-        if (attachedPlayer != null) {
-            attachedPlayer.kick(Component.text(displayText));
-            logger.info("Player " + attachedPlayer.getName() + " was kicked for: " + reason);
-            attachedPlayer = null;
         }
     }
 
@@ -624,8 +672,12 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
                 break;
             }
             if (processedCount >= maxCommandsPerTick) {
-                logger.warning("Over " + maxCommandsPerTick +
-                        " commands were queued - deferring " + inQueue.size() + " to next tick");
+                DiagnosticLog.RateWindow.AllowResult allow = tickWarnWindow().tryAcquire(System.nanoTime());
+                if (allow.allowed()) {
+                    logger.warning("Over " + maxCommandsPerTick + " commands queued (" + sessionTag()
+                            + ") - deferring " + inQueue.size() + " to next tick"
+                            + DiagnosticLog.suppressedSuffix(allow.priorSuppressed()));
+                }
                 break;
             }
         }
@@ -637,7 +689,6 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
     private class InputThread implements Runnable {
         @Override
         public void run() {
-            logger.info("Starting input thread!");
             while (running) {
                 try {
                     String newLine = in.readLine();
@@ -775,6 +826,19 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
      * @param extraData reason 以外に載せる data（ref/server 等）。null 可
      */
     public void respondError(int code, String reason, Map<String, Object> extraData) {
+        DiagnosticLog diag = plugin != null ? plugin.diagnosticLog() : null;
+        if (diag != null) {
+            if (helloComplete) {
+                diag.recordAuthenticatedRpcError(sessionTag(), diagWindow(), activeMethod, code, reason, extraData);
+            } else {
+                diag.recordPreHelloReject(DiagnosticLog.PreHelloReason.PAIR_INVALID,
+                        sessionTag(), reason, activeMethod != null ? "method=" + activeMethod : null);
+            }
+        }
+        enqueueErrorFrame(code, reason, extraData);
+    }
+
+    private void enqueueErrorFrame(int code, String reason, Map<String, Object> extraData) {
         if (activeId == null) {
             return;
         }
@@ -812,8 +876,7 @@ public class RemoteSession implements CommandDispatchContext, BuildContextSessio
     }
 
     private void failOutputTransport() {
-        logger.warning("Bounded response queue saturated; failing connection "
-                + socket.getRemoteSocketAddress());
+        logger.warning("Bounded response queue saturated; failing connection (" + sessionTag() + ")");
         pendingRemoval = true;
         running = false;
         synchronized (queueLock) {

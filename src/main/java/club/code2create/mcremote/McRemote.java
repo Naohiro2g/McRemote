@@ -26,6 +26,8 @@ import org.jspecify.annotations.NullMarked;
 
 import java.io.*;
 import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -63,11 +65,13 @@ public class McRemote extends JavaPlugin implements Listener {
     private PreAuthPolicy preAuthPolicy;
     private PreAuthAdmission preAuthAdmission;
     private ConnectionLimitStats connectionLimitStats;
+    private DiagnosticLog diagnosticLog;
     private long nextConnectionLimitLog;
     private CoordinateHud coordinateHud;
 
     PreAuthPolicy preAuthPolicy() { return preAuthPolicy; }
     PreAuthAdmission preAuthAdmission() { return preAuthAdmission; }
+    DiagnosticLog diagnosticLog() { return diagnosticLog; }
 
     @Override
     public void onEnable(){
@@ -113,6 +117,7 @@ public class McRemote extends JavaPlugin implements Listener {
         int maxPlayers = getServer().getMaxPlayers();
         this.preAuthPolicy = PreAuthPolicy.forMaxPlayers(maxPlayers, pairCodeTtl);
         this.connectionLimitStats = new ConnectionLimitStats();
+        this.diagnosticLog = new DiagnosticLog(logger, System::nanoTime);
         this.preAuthAdmission = new PreAuthAdmission(preAuthPolicy, connectionLimitStats);
         this.nextConnectionLimitLog = System.nanoTime() + 30_000_000_000L;
         logger.info("Connection profile: max-players=" + maxPlayers
@@ -141,7 +146,8 @@ public class McRemote extends JavaPlugin implements Listener {
                 ? new CoordinateHud(this::sessionsFor, config.getBoolean("hud.toggle_on_swap", CoordinateHud.DEFAULT_TOGGLE_ON_SWAP),
                         hudColors) : null;
         if (mcremoteCommand != null) {
-            PairCommand command = new PairCommand(this, pairingManager, credentialService, coordinateHud);
+            PairCommand command = new PairCommand(
+                    this, pairingManager, credentialService, coordinateHud, diagnosticLog);
             mcremoteCommand.setExecutor(command);
             mcremoteCommand.setTabCompleter(command);
         } else {
@@ -173,7 +179,6 @@ public class McRemote extends JavaPlugin implements Listener {
             this.permissionManager = new FallbackPermissionManager(
                     onlinePermission, offlinePermission, defaultBuildRange, defaultBuildBlocks);
         }
-        logger.info("PermissionManager instance: " + this.permissionManager);
 
         // 認証・認可の依存を全て初期化してから socket を公開する。
         int port = config.getInt("api_port");
@@ -276,9 +281,14 @@ public class McRemote extends JavaPlugin implements Listener {
     }
 
     private void logConnectionLimitSummary() {
-        if (connectionLimitStats == null) return;
-        String summary = connectionLimitStats.drainSummary();
-        if (summary != null) logger.info(summary);
+        if (connectionLimitStats != null) {
+            String summary = connectionLimitStats.drainSummary();
+            if (summary != null) logger.info(summary);
+        }
+        if (diagnosticLog != null) {
+            String diagSummary = diagnosticLog.drainSummary();
+            if (diagSummary != null) logger.info(diagSummary);
+        }
     }
 
     public int getDefaultBuildRange() {
@@ -568,10 +578,8 @@ public class McRemote extends JavaPlugin implements Listener {
      * 接続された新規セッションを処理する
      */
     void handleConnection(RemoteSession newSession) {
-        if (checkBanned(newSession)) {
-            logger.warning("Kicking " + newSession.getSocket().getRemoteSocketAddress() +
-                    " because the IP address has been banned.");
-            newSession.kick(PlayerMessage.BANNED);
+        if (isIpBanned(newSession.getSocket())) {
+            recordIpBanned(newSession.getSocket());
             newSession.close();
             return;
         }
@@ -579,10 +587,18 @@ public class McRemote extends JavaPlugin implements Listener {
         sessions.add(newSession);
     }
 
-    private boolean checkBanned(RemoteSession session) {
+    boolean isIpBanned(Socket socket) {
+        if (socket == null || socket.getInetAddress() == null || getServer() == null) {
+            return false;
+        }
         Set<String> ipBans = getServer().getIPBans();
-        String sessionIp = session.getSocket().getInetAddress().getHostAddress();
-        return ipBans.contains(sessionIp);
+        return ipBans != null && ipBans.contains(socket.getInetAddress().getHostAddress());
+    }
+
+    void recordIpBanned(Socket socket) {
+        if (diagnosticLog != null) {
+            diagnosticLog.recordIpBanned(socket);
+        }
     }
 
     public static McRemote getInstance() {

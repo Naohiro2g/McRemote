@@ -10,11 +10,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.logging.Logger;
 
 public class BlockQueryCommands {
-    private static final Logger logger = Logger.getLogger("McR_BlockQuery");
-
     private final RemoteSession session;
     private final MiscCommands miscCommands;
 
@@ -42,7 +39,6 @@ public class BlockQueryCommands {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("path", "params");
             session.respondError(-32602, "invalid_params", data);
-            logger.warning("Invalid parameters for world.getBlock: " + e.getMessage());
         }
     }
 
@@ -70,10 +66,8 @@ public class BlockQueryCommands {
             session.respondResult(List.copyOf(values));
         } catch (BlockQueryRegion.WorkLimitExceededException e) {
             session.respondError(-32000, "work_limit_exceeded", null);
-            logger.warning("world.getBlocks region exceeds 10 blocks on an axis.");
         } catch (IllegalArgumentException e) {
             session.respondError(-32602, "invalid_params", pathData("params"));
-            logger.warning("Invalid parameters for world.getBlocks: " + e.getMessage());
         }
     }
 
