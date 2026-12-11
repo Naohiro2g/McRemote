@@ -32,18 +32,28 @@ public class PairCommand implements TabExecutor {
     private final PairingManager pairingManager;
     private final CredentialService credentialService;
     private final @Nullable CoordinateHud hud;
+    private final DiagnosticLog diagnosticLog;
 
     public PairCommand(McRemote plugin, PairingManager pairingManager,
                        CredentialService credentialService) {
-        this(plugin, pairingManager, credentialService, null);
+        this(plugin, pairingManager, credentialService, null, null);
     }
 
     PairCommand(McRemote plugin, PairingManager pairingManager,
                 CredentialService credentialService, @Nullable CoordinateHud hud) {
+        this(plugin, pairingManager, credentialService, hud, null);
+    }
+
+    PairCommand(McRemote plugin, PairingManager pairingManager,
+                CredentialService credentialService, @Nullable CoordinateHud hud,
+                @Nullable DiagnosticLog diagnosticLog) {
         this.plugin = plugin;
         this.pairingManager = pairingManager;
         this.credentialService = credentialService;
         this.hud = hud;
+        this.diagnosticLog = diagnosticLog != null
+                ? diagnosticLog
+                : (plugin.diagnosticLog() != null ? plugin.diagnosticLog() : new DiagnosticLog());
     }
 
     @Override
@@ -53,6 +63,9 @@ public class PairCommand implements TabExecutor {
         }
         if (args.length >= 1 && "credential".equalsIgnoreCase(args[0])) {
             return handleCredentialAdmin(sender, args);
+        }
+        if (args.length >= 1 && "log".equalsIgnoreCase(args[0])) {
+            return handleLogAdmin(sender, args);
         }
         if (args.length < 1 || !"pair".equalsIgnoreCase(args[0])) {
             sender.sendMessage(Component.text(PlayerMessage.ROOT_USAGE.text(sender)));
@@ -88,7 +101,7 @@ public class PairCommand implements TabExecutor {
     public List<String> onTabComplete(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 1) {
             List<String> roots = sender.hasPermission("mcremote.admin")
-                    ? List.of("pair", "hud", "credential") : List.of("pair", "hud");
+                    ? List.of("pair", "hud", "credential", "log") : List.of("pair", "hud");
             return StringUtil.copyPartialMatches(args[0], roots, new ArrayList<>());
         }
         if (args.length >= 1 && "hud".equalsIgnoreCase(args[0])) {
@@ -98,6 +111,17 @@ public class PairCommand implements TabExecutor {
                 && sender.hasPermission("mcremote.admin")) {
             return StringUtil.copyPartialMatches(
                     args[1], List.of("status", "bootstrap", "reset"), new ArrayList<>());
+        }
+        if (args.length == 2 && "log".equalsIgnoreCase(args[0])
+                && sender.hasPermission("mcremote.admin")) {
+            return StringUtil.copyPartialMatches(
+                    args[1], List.of("on", "off", "status"), new ArrayList<>());
+        }
+        if (args.length == 3 && "log".equalsIgnoreCase(args[0])
+                && "on".equalsIgnoreCase(args[1])
+                && sender.hasPermission("mcremote.admin")) {
+            return StringUtil.copyPartialMatches(
+                    args[2], List.of("30", "60", "120"), new ArrayList<>());
         }
         // コード欄（args[1]）：秘密ゆえ提案しない＋既定のプレイヤー名補完を抑止するため空を返す。
         return Collections.emptyList();
@@ -139,6 +163,60 @@ public class PairCommand implements TabExecutor {
         } catch (Exception e) {
             sender.sendMessage(Component.text(
                     PlayerMessage.CREDENTIAL_FAILED.text(sender, e.getMessage())));
+        }
+        return true;
+    }
+
+    private boolean handleLogAdmin(CommandSender sender, String[] args) {
+        if (!sender.hasPermission("mcremote.admin")) {
+            sender.sendMessage(Component.text(PlayerMessage.ADMIN_DENIED.text(sender)));
+            return true;
+        }
+        if (args.length < 2) {
+            sender.sendMessage(Component.text(PlayerMessage.LOG_USAGE.text(sender)));
+            return true;
+        }
+        switch (args[1].toLowerCase(java.util.Locale.ROOT)) {
+            case "on" -> {
+                if (args.length > 3) {
+                    sender.sendMessage(Component.text(PlayerMessage.LOG_USAGE.text(sender)));
+                    return true;
+                }
+                int minutes = DiagnosticLog.DEFAULT_MINUTES;
+                if (args.length == 3) {
+                    try {
+                        minutes = Integer.parseInt(args[2]);
+                    } catch (NumberFormatException e) {
+                        sender.sendMessage(Component.text(PlayerMessage.LOG_USAGE.text(sender)));
+                        return true;
+                    }
+                    if (minutes < DiagnosticLog.MIN_MINUTES || minutes > DiagnosticLog.MAX_MINUTES) {
+                        sender.sendMessage(Component.text(PlayerMessage.LOG_USAGE.text(sender)));
+                        return true;
+                    }
+                }
+                diagnosticLog.enable(minutes, sender.getName());
+                sender.sendMessage(Component.text(PlayerMessage.LOG_ENABLED.text(sender, minutes)));
+            }
+            case "off" -> {
+                if (args.length != 2) {
+                    sender.sendMessage(Component.text(PlayerMessage.LOG_USAGE.text(sender)));
+                    return true;
+                }
+                diagnosticLog.disable(sender.getName());
+                sender.sendMessage(Component.text(PlayerMessage.LOG_DISABLED.text(sender)));
+            }
+            case "status" -> {
+                if (args.length != 2) {
+                    sender.sendMessage(Component.text(PlayerMessage.LOG_USAGE.text(sender)));
+                    return true;
+                }
+                DiagnosticLog.Status status = diagnosticLog.status();
+                sender.sendMessage(Component.text(status.enabled()
+                        ? PlayerMessage.LOG_STATUS_ON.text(sender, status.remainingMinutes())
+                        : PlayerMessage.LOG_STATUS_OFF.text(sender)));
+            }
+            default -> sender.sendMessage(Component.text(PlayerMessage.LOG_USAGE.text(sender)));
         }
         return true;
     }

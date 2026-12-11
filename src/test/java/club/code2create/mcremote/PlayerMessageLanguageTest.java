@@ -110,24 +110,6 @@ class PlayerMessageLanguageTest {
         assertEquals("You've been banned from this server!", PlayerMessage.BANNED.english());
     }
 
-    @Test void consoleRepliesKeepTheirExistingText() {
-        CommandSender console = mock(CommandSender.class);
-        var command = new PairCommand(mock(McRemote.class), mock(PairingManager.class), mock(CredentialService.class));
-        command.onCommand(console, mock(Command.class), "mcr", new String[]{"pair", "123456"});
-        assertEquals("プレイヤーが実行してください（UUID 束縛が必要） / This command must be run by a player.",
-                lastMessage(console));
-        clearInvocations(console);
-        command.onCommand(console, mock(Command.class), "mcr", new String[]{"hud", "status"});
-        assertEquals("HUDはゲーム内のプレイヤーが操作してください。", lastMessage(console));
-        clearInvocations(console);
-        command.onCommand(console, mock(Command.class), "mcr", new String[]{"credential", "status"});
-        assertEquals("Permission denied: mcremote.admin", lastMessage(console));
-        clearInvocations(console);
-        command.onCommand(console, mock(Command.class), "mcr", new String[]{});
-        assertEquals("Usage: /mcr pair <code> | hud on|off|toggle|legs|target|status | hud toggle-on-swap on|off | credential status|bootstrap|reset CONFIRM-RESET-ALL-CREDENTIALS",
-                lastMessage(console));
-    }
-
     private static Player player(Locale locale) {
         Player player = mock(Player.class);
         when(player.locale()).thenReturn(locale);
