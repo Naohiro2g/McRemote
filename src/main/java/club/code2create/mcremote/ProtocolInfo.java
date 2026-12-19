@@ -25,7 +25,7 @@ public final class ProtocolInfo {
      * 本プラグインが hello で名乗る protocol semver（wire-format-design §6.2）。
      * パッケージ版は gradle.properties の pluginVersion＝こことは別レイヤ。
      */
-    public static final String PROTOCOL = "24.0.0";
+    public static final String PROTOCOL = "24.1.0";
 
     private static final String[] PLUGIN_IDENTITY = loadPluginIdentity();
 

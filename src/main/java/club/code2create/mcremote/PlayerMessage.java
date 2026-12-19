@@ -7,8 +7,8 @@ import org.bukkit.entity.Player;
 /** Plugin-owned game text. Non-player command senders keep the existing English replies. */
 enum PlayerMessage {
     ROOT_USAGE(
-            "使い方: /mcr pair <code>（6桁・区切り不要・半角数字） | hud on|off|toggle|legs|target|status | hud toggle-on-swap on|off | credential status|bootstrap|reset CONFIRM-RESET-ALL-CREDENTIALS",
-            "Usage: /mcr pair <code> | hud on|off|toggle|legs|target|status | hud toggle-on-swap on|off | credential status|bootstrap|reset CONFIRM-RESET-ALL-CREDENTIALS"),
+            "使い方: /mcr pair <code>（6桁・区切り不要・半角数字） | hud on|off|toggle|legs|target|status | hud toggle-on-swap on|off | credential status|bootstrap|reset CONFIRM-RESET-ALL-CREDENTIALS | log on [分]|off|status",
+            "Usage: /mcr pair <code> | hud on|off|toggle|legs|target|status | hud toggle-on-swap on|off | credential status|bootstrap|reset CONFIRM-RESET-ALL-CREDENTIALS | log on [minutes]|off|status"),
     HUD_USAGE(
             "/mcr hud on|off|toggle|legs|target|status または /mcr hud toggle-on-swap on|off（toggleは足元／照準の切替）",
             "/mcr hud on|off|toggle|legs|target|status or /mcr hud toggle-on-swap on|off (toggle switches feet/target coordinates)"),
@@ -29,6 +29,21 @@ enum PlayerMessage {
             "認証情報の領域をリセットしました: %s（旧状態は退避済み。すべてのクライアントで再ペアリングが必要です）",
             "Credential domain reset: %s (old state archived, all clients must pair again)"),
     CREDENTIAL_FAILED("認証情報の操作に失敗し、安全のため停止しました: %s", "Credential operation failed closed: %s"),
+    LOG_USAGE(
+            "使い方: /mcr log on [1-1440] | off | status（省略時は120分で自動OFF）",
+            "Usage: /mcr log on [1-1440] | off | status (defaults to 120 minutes auto-off)"),
+    LOG_ENABLED(
+            "診断ログをONにしました（%d分後に自動OFF）。",
+            "Diagnostic logging enabled (auto-off in %d minutes)."),
+    LOG_DISABLED(
+            "診断ログをOFFにしました。",
+            "Diagnostic logging disabled."),
+    LOG_STATUS_ON(
+            "診断ログ: ON（残り約%d分）",
+            "Diagnostic logging: ON (~%d minutes remaining)"),
+    LOG_STATUS_OFF(
+            "診断ログ: OFF",
+            "Diagnostic logging: OFF"),
     BANNED("このサーバーからアクセスを禁止されています。", "You've been banned from this server!");
 
     private final String japanese;

@@ -7,11 +7,8 @@ import net.kyori.adventure.text.Component;
 import java.math.BigDecimal;
 import java.util.OptionalInt;
 import java.util.function.IntPredicate;
-import java.util.logging.Logger;
 
 public class MiscCommands {
-    private static final Logger logger = Logger.getLogger("McR_Misc"); // Logger for logging messages
-
     private final RemoteSession session;
     public MiscCommands(RemoteSession session) {
         this.session = session;
@@ -26,11 +23,11 @@ public class MiscCommands {
     public void handleChatPost(String[] args) {
         if (args.length < 1 || args[0].isEmpty()) {
             session.respondError(-32602, "invalid_params", null);
-            logger.warning("chat.post requires a message.");
             return;
         }
         String message = args[0];
         Bukkit.broadcast(Component.text(message));
+        session.logChatPost(message);
         session.respondResult(null);
     }
 

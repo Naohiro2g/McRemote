@@ -10,7 +10,7 @@ commands:
   mcremote:
     aliases: [mcr]
     description: McRemote
-    usage: /mcremote pair <code> | hud on|off|toggle|legs|target|status|toggle-on-swap on|off
+    usage: /mcremote pair <code> | hud on|off|toggle|legs|target|status|toggle-on-swap on|off | credential status|bootstrap|reset CONFIRM-RESET-ALL-CREDENTIALS | log on [minutes]|off|status
 permissions:
   mcr.online:
     description: Allows paired McRemote clients to act while the player is online.
@@ -19,5 +19,5 @@ permissions:
     description: Allows paired McRemote clients to act for offline/background building.
     default: false
   mcremote.admin:
-    description: Allows explicit credential domain status/bootstrap/reset operations.
+    description: Allows explicit credential domain and diagnostic logging admin operations.
     default: op

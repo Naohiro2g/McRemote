@@ -24,8 +24,6 @@ public class FallbackPermissionManager implements IPermissionManager {
 
     @Override
     public ConstructionPermissions resolveConstructionPermissions(OfflinePlayer player) {
-        logger.info("Fallback: always allowing permission '" + onlinePermission + "' for " + player.getName());
-        logger.info("Fallback: always allowing permission '" + offlinePermission + "' for " + player.getName());
         return new ConstructionPermissions(true, true, defaultBuildRange, defaultBuildBlocks);
     }
 }

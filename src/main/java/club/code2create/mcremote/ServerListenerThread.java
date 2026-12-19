@@ -24,6 +24,11 @@ public class ServerListenerThread implements Runnable {
 			try {
 				Socket newConnection = serverSocket.accept();
 				if (!running) { newConnection.close(); break; }
+				if (plugin.isIpBanned(newConnection)) {
+					plugin.recordIpBanned(newConnection);
+					newConnection.close();
+					continue;
+				}
 				PreAuthAdmission.Lease lease = plugin.preAuthAdmission().acquire();
 				if (lease == null) { newConnection.close(); continue; }
 				try {

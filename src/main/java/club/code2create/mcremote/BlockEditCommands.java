@@ -56,10 +56,8 @@ public class BlockEditCommands {
             session.respondResult(null);
         } catch (BlockCodec.ValidationException e) {
             session.respondError(-32602, e.reason, e.data);
-            logger.warning("Invalid BlockSpec for world.setBlock: " + e.getMessage());
         } catch (IllegalArgumentException e) {
             session.respondError(-32602, "invalid_params", pathData("params"));
-            logger.warning("Invalid parameters for world.setBlock: " + e.getMessage());
         }
     }
 
@@ -96,10 +94,8 @@ public class BlockEditCommands {
             pending = new BlockEditCursor(world, loc1, loc2, data, (int) volume);
         } catch (BlockCodec.ValidationException e) {
             session.respondError(-32602, e.reason, e.data);
-            logger.warning("Invalid BlockSpec for world.setBlocks: " + e.getMessage());
         } catch (IllegalArgumentException e) {
             session.respondError(-32602, "invalid_params", pathData("params"));
-            logger.warning("Invalid parameters for world.setBlocks: " + e.getMessage());
         }
         resumeCuboid();
     }

@@ -118,10 +118,8 @@ final class SignCommands {
             session.respondResult(null);
         } catch (ValidationException e) {
             session.respondError(-32602, e.reason, e.data);
-            logger.warning("Invalid sign spec for world.setSign: " + e.getMessage());
         } catch (IllegalArgumentException e) {
             session.respondError(-32602, "invalid_params", pathData("params"));
-            logger.warning("Invalid parameters for world.setSign: " + e.getMessage());
         }
     }
 
@@ -144,7 +142,6 @@ final class SignCommands {
             session.respondResult(encode(sign));
         } catch (IllegalArgumentException e) {
             session.respondError(-32602, "invalid_params", pathData("params"));
-            logger.warning("Invalid parameters for world.getSign: " + e.getMessage());
         }
     }
 
@@ -202,10 +199,8 @@ final class SignCommands {
             session.respondResult(null);
         } catch (ValidationException e) {
             session.respondError(-32602, e.reason, e.data);
-            logger.warning("Invalid line spec for world.updateSignLine: " + e.getMessage());
         } catch (IllegalArgumentException e) {
             session.respondError(-32602, "invalid_params", pathData("params"));
-            logger.warning("Invalid parameters for world.updateSignLine: " + e.getMessage());
         }
     }
 

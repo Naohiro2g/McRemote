@@ -2,7 +2,6 @@ package club.code2create.mcremote;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.util.Arrays;
 import java.util.logging.Logger;
 
 public class CommandDispatcher {
@@ -24,14 +23,12 @@ public class CommandDispatcher {
             CommandRegistry.CommandRegistration registration = registry.get(commandName);
             if (registration == null) {
                 session.respondError(-32601, "method_not_found", null);
-                logger.warning("No such method: " + commandName);
                 return;
             }
 
             if (registration.requiresOrigin() && session.getOrigin() == null) {
                 session.respondError(-32000, "origin_not_set", null);
-                logger.severe("Build origin is not set. Method: "
-                        + commandName + ", Params: " + Arrays.toString(args));
+                logger.severe("Build origin is not set. Method: " + DiagnosticLog.sanitize(commandName, 64));
                 session.close();
                 return;
             }
